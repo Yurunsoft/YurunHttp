@@ -12,4 +12,4 @@ RUN apt install --allow-unauthenticated -y --force-yes unzip ca-certificates
 
 RUN docker-php-ext-install pcntl > /dev/null
 
-RUN curl -o /usr/bin/composer https://getcomposer.org/download/latest-2.2.x/composer.phar && chmod +x /usr/bin/composer
+RUN curl --compressed -o /usr/bin/composer https://getcomposer.org/download/latest-2.2.x/composer.phar && chmod +x /usr/bin/composer
