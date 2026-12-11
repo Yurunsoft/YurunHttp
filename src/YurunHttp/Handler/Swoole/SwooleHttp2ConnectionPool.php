@@ -24,6 +24,13 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
     protected $connections = [];
 
     /**
+     * 连接对应的安全设置标识.
+     *
+     * @var array
+     */
+    protected $connectionSettingsKeys = [];
+
+    /**
      * @param \Yurun\Util\YurunHttp\Pool\Config\PoolConfig $config
      */
     public function __construct($config)
@@ -43,6 +50,7 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
     {
         $connections = $this->connections;
         $this->connections = [];
+        $this->connectionSettingsKeys = [];
         $maxConnections = $this->config->getMaxConnections();
         $capacity = $maxConnections > 0 ? $maxConnections : 1024;
         $this->channel = new Channel($capacity);
@@ -83,24 +91,72 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
     /**
      * 获取连接.
      *
-     * @param array $options 连接设置，仅创建新连接时使用
+     * @param array       $options     连接设置，仅创建新连接时使用
+     * @param string|null $settingsKey 安全设置标识，不一致的连接不会被复用
      *
      * @return mixed
      */
-    public function getConnection($options = [])
+    public function getConnection($options = [], $settingsKey = null)
     {
         $config = $this->getConfig();
-        $maxConnections = $this->getConfig()->getMaxConnections();
-        if ($this->getFree() > 0 || (0 != $maxConnections && $this->getCount() >= $maxConnections))
+        $maxConnections = $config->getMaxConnections();
+        $timeout = $config->getWaitTimeout();
+        $timeout = null === $timeout ? -1 : $timeout;
+        while (true)
         {
-            $timeout = $config->getWaitTimeout();
+            if ($this->getFree() > 0 || (0 != $maxConnections && $this->getCount() >= $maxConnections))
+            {
+                $connection = $this->channel->pop($timeout);
+                if (null === $connection)
+                {
+                    return null;
+                }
+                if (null === $settingsKey || $this->getConnectionSettingsKey($connection) === $settingsKey)
+                {
+                    return $connection;
+                }
+                // 安全设置不一致，丢弃该连接后重新获取
+                $connection->close();
+                $this->removeConnection($connection);
+                continue;
+            }
+            $connection = $this->createConnection($options);
+            $this->connections[] = $connection;
+            $this->connectionSettingsKeys[spl_object_hash($connection)] = $settingsKey;
 
-            return $this->channel->pop(null === $timeout ? -1 : $timeout);
+            return $connection;
         }
-        else
+    }
+
+    /**
+     * 获取连接的安全设置标识.
+     *
+     * @param mixed $connection
+     *
+     * @return string|null
+     */
+    private function getConnectionSettingsKey($connection)
+    {
+        $hash = spl_object_hash($connection);
+
+        return isset($this->connectionSettingsKeys[$hash]) ? $this->connectionSettingsKeys[$hash] : null;
+    }
+
+    /**
+     * 从连接池中移除连接.
+     *
+     * @param mixed $connection
+     *
+     * @return void
+     */
+    private function removeConnection($connection)
+    {
+        $index = array_search($connection, $this->connections, true);
+        if (false !== $index)
         {
-            return $this->connections[] = $this->createConnection($options);
+            unset($this->connections[$index]);
         }
+        unset($this->connectionSettingsKeys[spl_object_hash($connection)]);
     }
 
     /**
@@ -121,11 +177,12 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
         }
         else
         {
-            $index = array_search($connection, $this->connections);
+            $index = array_search($connection, $this->connections, true);
             if (false !== $index)
             {
                 unset($this->connections[$index]);
             }
+            unset($this->connectionSettingsKeys[spl_object_hash($connection)]);
         }
     }
 

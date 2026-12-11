@@ -267,27 +267,21 @@ class Swoole implements IHandler
         try
         {
             $poolKey = ConnectionPool::getKey($uri);
-            // TLS/代理等设置必须在连接建立前应用，同时纳入连接池键，避免复用未验证证书的连接
+            // TLS/代理等设置必须在连接建立前应用；复用时校验设置是否一致，避免复用未验证证书的连接
             $this->parseSSL($request);
             $this->parseProxy($request);
             $connectionSettings = $request->getAttribute(Attributes::OPTIONS, []);
-            $basePoolKey = $poolKey;
-            $poolKey .= '#' . md5(serialize($this->getConnectionSecuritySettings($connectionSettings)));
-            // 沿用用户按原始地址设置的连接池参数
-            if (null !== ($basePoolConfig = ConnectionPool::getConfig($basePoolKey)))
-            {
-                ConnectionPool::setConfig($poolKey, $basePoolConfig->getMaxConnections(), $basePoolConfig->getWaitTimeout());
-            }
+            $connectionSettingsKey = md5(serialize($this->getConnectionSecuritySettings($connectionSettings)));
             if ($isHttp2)
             {
                 // Http2\Client 在 connect() 时完成握手
                 /** @var \Swoole\Coroutine\Http2\Client $connection */
-                $connection = $http2ConnectionManager->getConnection($poolKey, $connectionSettings);
+                $connection = $http2ConnectionManager->getConnection($poolKey, $connectionSettings, $connectionSettingsKey);
             }
             else
             {
                 /** @var \Swoole\Coroutine\Http\Client $connection */
-                $connection = $httpConnectionManager->getConnection($poolKey);
+                $connection = $httpConnectionManager->getConnection($poolKey, $connectionSettings, $connectionSettingsKey);
                 $connection->setDefer(true);
             }
             $request = $request->withAttribute(Attributes::PRIVATE_POOL_KEY, $poolKey);
