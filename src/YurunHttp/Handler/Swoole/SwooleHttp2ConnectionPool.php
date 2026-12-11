@@ -55,14 +55,21 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
     /**
      * 创建一个连接，但不受连接池管理.
      *
+     * @param array $options 连接设置，必须在 connect() 前应用
+     *
      * @return mixed
      */
-    public function createConnection()
+    public function createConnection($options = [])
     {
         $config = $this->config;
         $uri = new Uri($config->getUrl());
         $scheme = $uri->getScheme();
         $client = new Client($uri->getHost(), Uri::getServerPort($uri), 'https' === $scheme || 'wss' === $scheme);
+        if ($options)
+        {
+            // TLS、代理等设置必须在 connect() 前生效，否则握手不验证证书
+            $client->set($options);
+        }
         if ($client->connect())
         {
             return $client;
@@ -76,9 +83,11 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
     /**
      * 获取连接.
      *
+     * @param array $options 连接设置，仅创建新连接时使用
+     *
      * @return mixed
      */
-    public function getConnection()
+    public function getConnection($options = [])
     {
         $config = $this->getConfig();
         $maxConnections = $this->getConfig()->getMaxConnections();
@@ -90,7 +99,7 @@ class SwooleHttp2ConnectionPool extends BaseConnectionPool
         }
         else
         {
-            return $this->connections[] = $this->createConnection();
+            return $this->connections[] = $this->createConnection($options);
         }
     }
 

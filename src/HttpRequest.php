@@ -81,11 +81,11 @@ class HttpRequest
     public $proxy = [];
 
     /**
-     * 是否验证证书.
+     * 是否验证证书，默认验证。使用自签名证书等场景可设置为 false 关闭验证.
      *
      * @var bool
      */
-    public $isVerifyCA = false;
+    public $isVerifyCA = true;
 
     /**
      * CA根证书路径.
@@ -276,7 +276,7 @@ class HttpRequest
             'auth'    => 'basic',
             'type'    => 'http',
         ];
-        $this->isVerifyCA = false;
+        $this->isVerifyCA = true;
         $this->caCert = null;
         $this->connectTimeout = 30000;
         $this->timeout = 30000;

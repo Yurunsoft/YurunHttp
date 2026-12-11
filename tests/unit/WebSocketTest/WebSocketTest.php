@@ -39,6 +39,8 @@ class WebSocketTest extends BaseTest
     {
         $this->call(function () {
             $http = new HttpRequest();
+            // 测试服务端使用自签名证书，需显式关闭证书校验
+            $http->isVerifyCA = false;
             $client = $http->websocket($this->wssHost);
             $this->assertTrue($client->isConnected());
             $this->assertTrue($client->send(json_encode([

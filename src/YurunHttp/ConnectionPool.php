@@ -72,9 +72,9 @@ class ConnectionPool
     /**
      * 设置连接池配置.
      *
-     * @param string $url
-     * @param int    $maxConnections
-     * @param int    $waitTimeout
+     * @param string     $url
+     * @param int        $maxConnections
+     * @param float|null $waitTimeout
      *
      * @return void
      */

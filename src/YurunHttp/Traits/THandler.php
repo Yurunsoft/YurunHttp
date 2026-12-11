@@ -13,11 +13,17 @@ trait THandler
      * @param string       $location
      * @param UriInterface $currentUri
      *
-     * @return UriInterface
+     * @return UriInterface|null 非 http/https 协议时返回 null
      */
     public function parseRedirectLocation($location, $currentUri)
     {
         $locationUri = new Uri($location);
+        $scheme = strtolower($locationUri->getScheme());
+        if ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)
+        {
+            // 只允许重定向到 http/https，防止 file:// 等协议被用来读取本地文件或发起 SSRF
+            return null;
+        }
         if ('' === $locationUri->getHost())
         {
             if (!isset($location[0]))
@@ -43,10 +49,45 @@ trait THandler
         }
         else
         {
+            if ('' === $scheme)
+            {
+                // 协议相对地址，沿用当前协议
+                $locationUri = $locationUri->withScheme($currentUri->getScheme());
+            }
             $uri = $locationUri;
         }
 
         return $uri;
+    }
+
+    /**
+     * 获取 URI 的来源标识（协议 + 主机 + 端口），用于判断重定向是否跨源.
+     *
+     * @param UriInterface $uri
+     *
+     * @return string
+     */
+    protected function getUriOrigin(UriInterface $uri)
+    {
+        $scheme = strtolower($uri->getScheme());
+        $port = $uri->getPort();
+        if (null === $port)
+        {
+            if ('https' === $scheme || 'wss' === $scheme)
+            {
+                $port = 443;
+            }
+            elseif ('http' === $scheme || 'ws' === $scheme)
+            {
+                $port = 80;
+            }
+            else
+            {
+                $port = 0;
+            }
+        }
+
+        return $scheme . '://' . strtolower($uri->getHost()) . ':' . $port;
     }
 
     /**

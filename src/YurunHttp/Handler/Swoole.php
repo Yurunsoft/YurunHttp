@@ -267,10 +267,22 @@ class Swoole implements IHandler
         try
         {
             $poolKey = ConnectionPool::getKey($uri);
+            // TLS/代理等设置必须在连接建立前应用，同时纳入连接池键，避免复用未验证证书的连接
+            $this->parseSSL($request);
+            $this->parseProxy($request);
+            $connectionSettings = $request->getAttribute(Attributes::OPTIONS, []);
+            $basePoolKey = $poolKey;
+            $poolKey .= '#' . md5(serialize($this->getConnectionSecuritySettings($connectionSettings)));
+            // 沿用用户按原始地址设置的连接池参数
+            if (null !== ($basePoolConfig = ConnectionPool::getConfig($basePoolKey)))
+            {
+                ConnectionPool::setConfig($poolKey, $basePoolConfig->getMaxConnections(), $basePoolConfig->getWaitTimeout());
+            }
             if ($isHttp2)
             {
+                // Http2\Client 在 connect() 时完成握手
                 /** @var \Swoole\Coroutine\Http2\Client $connection */
-                $connection = $http2ConnectionManager->getConnection($poolKey);
+                $connection = $http2ConnectionManager->getConnection($poolKey, $connectionSettings);
             }
             else
             {
@@ -428,7 +440,15 @@ class Swoole implements IHandler
             if (++$redirectCount <= ($maxRedirects = $request->getAttribute(Attributes::MAX_REDIRECTS, 10)))
             {
                 // 自己实现重定向
-                $uri = $this->parseRedirectLocation($location, $request->getUri());
+                $oldUri = $request->getUri();
+                $uri = $this->parseRedirectLocation($location, $oldUri);
+                if (null === $uri)
+                {
+                    $result = $result->withErrno(-1)
+                                     ->withError(sprintf('Redirect to unsupported protocol: %s', $location));
+
+                    return false;
+                }
                 if (\in_array($statusCode, [301, 302, 303]))
                 {
                     $method = 'GET';
@@ -440,6 +460,13 @@ class Swoole implements IHandler
                 $request = $request->withMethod($method)
                                    ->withUri($uri)
                                    ->withAttribute(Attributes::PRIVATE_REDIRECT_COUNT, $redirectCount);
+                if ($this->getUriOrigin($uri) !== $this->getUriOrigin($oldUri))
+                {
+                    // 跨源（含 https 降级为 http）重定向时，不再携带凭据
+                    $request = $request->withCookieParams([])
+                                       ->withAttribute(Attributes::USERNAME, null)
+                                       ->withAttribute(Attributes::PASSWORD, null);
+                }
                 $deferRequest = $this->sendDefer($request);
 
                 return $this->recvDefer($deferRequest, $timeout);
@@ -557,8 +584,11 @@ class Swoole implements IHandler
                 $cookieManager = $this->cookieManager;
                 foreach ($response->set_cookie_headers as $value)
                 {
-                    $cookieItem = $cookieManager->addSetCookie($value);
-                    $cookies[$cookieItem->name] = (array) $cookieItem;
+                    $cookieItem = $cookieManager->addSetCookie($value, $request->getUri());
+                    if (null !== $cookieItem)
+                    {
+                        $cookies[$cookieItem->name] = (array) $cookieItem;
+                    }
                 }
             }
             $result = $result->withCookieOriginParams($cookies);
@@ -612,8 +642,11 @@ class Swoole implements IHandler
                 {
                     foreach ($connection->set_cookie_headers as $value)
                     {
-                        $cookieItem = $this->cookieManager->addSetCookie($value);
-                        $cookies[$cookieItem->name] = (array) $cookieItem;
+                        $cookieItem = $this->cookieManager->addSetCookie($value, $request->getUri());
+                        if (null !== $cookieItem)
+                        {
+                            $cookies[$cookieItem->name] = (array) $cookieItem;
+                        }
                     }
                 }
                 $result = $result->withCookieOriginParams($cookies);
@@ -636,11 +669,11 @@ class Swoole implements IHandler
     private function parseSSL(&$request)
     {
         $settings = $request->getAttribute(Attributes::OPTIONS, []);
-        if ($request->getAttribute(Attributes::IS_VERIFY_CA, false))
+        if ($request->getAttribute(Attributes::IS_VERIFY_CA, true))
         {
             $settings['ssl_verify_peer'] = true;
             $caCert = $request->getAttribute(Attributes::CA_CERT);
-            if (null !== $caCert)
+            if (null !== $caCert && '' !== $caCert)
             {
                 $settings['ssl_cafile'] = $caCert;
             }
@@ -761,6 +794,29 @@ class Swoole implements IHandler
         // 长连接
         $settings['keep_alive'] = $request->getAttribute(Attributes::KEEP_ALIVE, true);
         $request = $request->withAttribute(Attributes::OPTIONS, $settings);
+    }
+
+    /**
+     * 获取影响连接安全性的设置，用于连接池键.
+     *
+     * @param array $settings
+     *
+     * @return array
+     */
+    private function getConnectionSecuritySettings(array $settings)
+    {
+        $result = [];
+        foreach ($settings as $name => $value)
+        {
+            $name = (string) $name;
+            if (str_starts_with($name, 'ssl_') || str_starts_with($name, 'http_proxy_') || str_starts_with($name, 'socks5_'))
+            {
+                $result[$name] = $value;
+            }
+        }
+        ksort($result);
+
+        return $result;
     }
 
     /**

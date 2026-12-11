@@ -792,6 +792,15 @@ class HttpRequestTest extends BaseTest
     public function testBug19(): void
     {
         $this->call(function () {
+            $caFile = (string) \ini_get('curl.cainfo');
+            if ('' === $caFile)
+            {
+                $caFile = (string) \ini_get('openssl.cafile');
+            }
+            if (('' === $caFile || !is_file($caFile)) && !is_file('/etc/ssl/certs/ca-certificates.crt') && !is_file('/etc/ssl/cert.pem'))
+            {
+                $this->markTestSkipped('TLS CA certificate bundle is not configured in this environment.');
+            }
             $http = new HttpRequest();
             $response = $http->head('https://www.baidu.com');
             $this->assertResponse($response);

@@ -248,6 +248,7 @@ abstract class AbstractMessage implements MessageInterface
     public function withAddedHeader($name, $value): MessageInterface
     {
         $self = clone $this;
+        $this->assertHeaderName($name);
         $lowerName = strtolower($name);
         if (isset($self->headerNames[$lowerName]))
         {
@@ -266,6 +267,7 @@ abstract class AbstractMessage implements MessageInterface
         {
             throw new \InvalidArgumentException('invalid header names or values');
         }
+        $value = $this->assertHeaderValues($value);
 
         if (isset($self->headers[$name]))
         {
@@ -369,6 +371,7 @@ abstract class AbstractMessage implements MessageInterface
      */
     protected function setHeader($object, $name, $value)
     {
+        $this->assertHeaderName($name);
         $lowerName = strtolower($name);
         if (isset($object->headerNames[$lowerName]))
         {
@@ -380,17 +383,54 @@ abstract class AbstractMessage implements MessageInterface
         }
         if (\is_string($value))
         {
-            $object->headers[$name] = [$value];
+            $value = [$value];
         }
-        elseif (\is_array($value))
-        {
-            $object->headers[$name] = $value;
-        }
-        else
+        elseif (!\is_array($value))
         {
             throw new \InvalidArgumentException('invalid header names or values');
         }
+        $object->headers[$name] = $this->assertHeaderValues($value);
 
         return $object;
+    }
+
+    /**
+     * 校验头名称是否合法（RFC 7230 token）.
+     *
+     * @param string $name
+     *
+     * @return void
+     */
+    private function assertHeaderName($name)
+    {
+        if (!\is_string($name) || '' === $name || preg_match('/[^!#$%&\'*+\-.^_`|~0-9A-Za-z]/', $name))
+        {
+            throw new \InvalidArgumentException(sprintf('invalid header name: %s', \is_string($name) ? $name : \gettype($name)));
+        }
+    }
+
+    /**
+     * 校验头值是否合法，禁止 CR、LF、NUL，防止头注入.
+     *
+     * @param array $values
+     *
+     * @return array
+     */
+    private function assertHeaderValues(array $values)
+    {
+        foreach ($values as $k => $value)
+        {
+            if (!\is_string($value))
+            {
+                throw new \InvalidArgumentException('invalid header values');
+            }
+            if (preg_match('/[\r\n\0]/', $value))
+            {
+                throw new \InvalidArgumentException('header values must not contain CR, LF or NUL characters');
+            }
+            $values[$k] = $value;
+        }
+
+        return $values;
     }
 }

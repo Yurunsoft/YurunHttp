@@ -76,14 +76,16 @@ class SwooleHttp2ConnectionManager implements IConnectionManager
      * 获取连接.
      *
      * @param string $url
+     * @param array  $options 连接设置，仅创建新连接时使用
      *
      * @return mixed
      */
-    public function getConnection($url)
+    public function getConnection($url, $options = [])
     {
+        /** @var SwooleHttp2ConnectionPool $connectionPool */
         $connectionPool = $this->getConnectionPool($url);
 
-        return $connectionPool->getConnection();
+        return $connectionPool->getConnection($options);
     }
 
     /**

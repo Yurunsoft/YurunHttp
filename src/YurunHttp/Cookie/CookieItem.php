@@ -57,6 +57,13 @@ class CookieItem
     public $httpOnly = false;
 
     /**
+     * 是否仅限来源主机（Set-Cookie 中没有 Domain 属性）.
+     *
+     * @var bool
+     */
+    public $hostOnly = false;
+
+    /**
      * @param string $name
      * @param string $value
      * @param int    $expires
@@ -132,7 +139,9 @@ class CookieItem
                     $data[strtolower($boolItemName)] = true;
                 }
             }
-            $object = new static($name, $value, $expires, isset($data['path']) ? $data['path'] : '/', isset($data['domain']) ? $data['domain'] : '', isset($data['secure']) ? $data['secure'] : false, isset($data['httponly']) ? $data['httponly'] : false);
+            $object = new static($name, $value, $expires, isset($data['path']) ? $data['path'] : '/', isset($data['domain']) ? (string) $data['domain'] : '', isset($data['secure']) ? $data['secure'] : false, isset($data['httponly']) ? $data['httponly'] : false);
+            // 没有 Domain 属性的 Cookie 仅属于发送响应的主机
+            $object->hostOnly = !isset($data['domain']);
 
             return $object;
         }
