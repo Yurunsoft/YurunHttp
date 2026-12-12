@@ -665,7 +665,7 @@ class Swoole implements IHandler
     private function parseSSL(&$request)
     {
         $settings = $request->getAttribute(Attributes::OPTIONS, []);
-        if ($request->getAttribute(Attributes::IS_VERIFY_CA, true))
+        if ($request->getAttribute(Attributes::IS_VERIFY_CA, false))
         {
             $settings['ssl_verify_peer'] = true;
             $caCert = $request->getAttribute(Attributes::CA_CERT);

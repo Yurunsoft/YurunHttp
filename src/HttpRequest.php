@@ -81,11 +81,13 @@ class HttpRequest
     public $proxy = [];
 
     /**
-     * 是否验证证书，默认验证。使用自签名证书等场景可设置为 false 关闭验证.
+     * 是否验证证书，默认不验证。使用自签名证书等场景可保持 false 关闭验证.
+     *
+     * 为避免中间人攻击，建议显式设置为 true。5.2.0 起将改为默认验证.
      *
      * @var bool
      */
-    public $isVerifyCA = true;
+    public $isVerifyCA = false;
 
     /**
      * CA根证书路径.
@@ -276,7 +278,7 @@ class HttpRequest
             'auth'    => 'basic',
             'type'    => 'http',
         ];
-        $this->isVerifyCA = true;
+        $this->isVerifyCA = false;
         $this->caCert = null;
         $this->connectTimeout = 30000;
         $this->timeout = 30000;
