@@ -57,6 +57,13 @@ class CookieItem
     public $httpOnly = false;
 
     /**
+     * 是否仅限来源主机（Set-Cookie 中没有 Domain 属性）.
+     *
+     * @var bool
+     */
+    public $hostOnly = false;
+
+    /**
      * @param string $name
      * @param string $value
      * @param int    $expires
@@ -64,8 +71,9 @@ class CookieItem
      * @param string $domain
      * @param bool   $secure
      * @param bool   $httpOnly
+     * @param bool   $hostOnly 是否仅限来源主机（Set-Cookie 中没有 Domain 属性）
      */
-    public function __construct($name, $value, $expires = 0, $path = '/', $domain = '', $secure = false, $httpOnly = false)
+    public function __construct($name, $value, $expires = 0, $path = '/', $domain = '', $secure = false, $httpOnly = false, $hostOnly = false)
     {
         $this->name = $name;
         $this->value = $value;
@@ -74,6 +82,7 @@ class CookieItem
         $this->domain = $domain;
         $this->secure = $secure;
         $this->httpOnly = $httpOnly;
+        $this->hostOnly = $hostOnly;
     }
 
     /**
@@ -132,9 +141,9 @@ class CookieItem
                     $data[strtolower($boolItemName)] = true;
                 }
             }
-            $object = new static($name, $value, $expires, isset($data['path']) ? $data['path'] : '/', isset($data['domain']) ? $data['domain'] : '', isset($data['secure']) ? $data['secure'] : false, isset($data['httponly']) ? $data['httponly'] : false);
 
-            return $object;
+            // 没有 Domain 属性的 Cookie 仅属于发送响应的主机
+            return new static($name, $value, $expires, isset($data['path']) ? $data['path'] : '/', isset($data['domain']) ? (string) $data['domain'] : '', isset($data['secure']) ? $data['secure'] : false, isset($data['httponly']) ? $data['httponly'] : false, !isset($data['domain']));
         }
         else
         {

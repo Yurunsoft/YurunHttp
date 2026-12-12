@@ -178,6 +178,7 @@ class Curl implements IHandler
             }
             $uri = $request->getUri();
             $isLocation = false;
+            $stripSensitiveHeaders = false;
             $statusCode = 0;
             $redirectCount = 0;
             $retry = $request->getAttribute(Attributes::RETRY, 0);
@@ -202,12 +203,12 @@ class Curl implements IHandler
                 {
                     $bodyContent = false;
                 }
-                $this->buildCurlHandlerEx($request, $handler, $uri, $method, $bodyContent);
+                $this->buildCurlHandlerEx($request, $handler, $uri, $method, $bodyContent, $stripSensitiveHeaders);
                 for ($i = 0; $i <= $retry; ++$i)
                 {
                     $receiveHeaders = [];
                     $curlResult = curl_exec($handler);
-                    $this->result = $this->getResponse($request, $handler, $curlResult, $receiveHeaders);
+                    $this->result = $this->getResponse($request, $handler, $curlResult, $receiveHeaders, $uri);
                     $result = &$this->result;
                     if ($retryCallback)
                     {
@@ -233,15 +234,31 @@ class Curl implements IHandler
                         $maxRedirects = $request->getAttribute(Attributes::MAX_REDIRECTS, 10);
                         if (++$redirectCount <= $maxRedirects)
                         {
-                            // 重定向清除之前下载的文件
-                            if (null !== $saveFileFp)
+                            $newUri = $this->parseRedirectLocation($location, $uri);
+                            if (null === $newUri)
                             {
-                                ftruncate($saveFileFp, 0);
-                                fseek($saveFileFp, 0);
+                                // 不允许重定向到 http/https 以外的协议
+                                $result = $result->withErrno(-1)
+                                                ->withError(sprintf('Redirect to unsupported protocol: %s', $location));
                             }
-                            $isLocation = true;
-                            $uri = $this->parseRedirectLocation($location, $uri);
-                            continue;
+                            else
+                            {
+                                // 重定向清除之前下载的文件
+                                if (null !== $saveFileFp)
+                                {
+                                    ftruncate($saveFileFp, 0);
+                                    fseek($saveFileFp, 0);
+                                }
+                                $isLocation = true;
+                                if ($this->getUriOrigin($newUri) !== $this->getUriOrigin($uri))
+                                {
+                                    // 跨源（含 https 降级为 http）重定向时，不再携带凭据
+                                    $stripSensitiveHeaders = true;
+                                    curl_setopt($handler, \CURLOPT_USERPWD, '');
+                                }
+                                $uri = $newUri;
+                                continue;
+                            }
                         }
                         else
                         {
@@ -306,6 +323,24 @@ class Curl implements IHandler
         {
             $options[\CURLOPT_MAXREDIRS] = $request->getAttribute(Attributes::MAX_REDIRECTS, 10);
         }
+        // 只允许 http/https 协议，防止 file:// 等协议被利用
+        $protocols = \CURLPROTO_HTTP | \CURLPROTO_HTTPS;
+        if (\defined('CURLOPT_PROTOCOLS_STR'))
+        {
+            $options[CURLOPT_PROTOCOLS_STR] = 'http,https';
+        }
+        else
+        {
+            $options[\CURLOPT_PROTOCOLS] = $protocols;
+        }
+        if (\defined('CURLOPT_REDIR_PROTOCOLS_STR'))
+        {
+            $options[CURLOPT_REDIR_PROTOCOLS_STR] = 'http,https';
+        }
+        elseif (\defined('CURLOPT_REDIR_PROTOCOLS'))
+        {
+            $options[\CURLOPT_REDIR_PROTOCOLS] = $protocols;
+        }
 
         // 自动解压缩支持
         $acceptEncoding = $request->getHeaderLine('Accept-Encoding');
@@ -333,10 +368,11 @@ class Curl implements IHandler
      * @param UriInterface|null                  $uri
      * @param string|null                        $method
      * @param string|null                        $body
+     * @param bool                               $stripSensitiveHeaders 是否移除敏感请求头（跨源重定向时）
      *
      * @return void
      */
-    private function buildCurlHandlerEx(&$request, $handler, $uri = null, $method = null, $body = null)
+    private function buildCurlHandlerEx(&$request, $handler, $uri = null, $method = null, $body = null, $stripSensitiveHeaders = false)
     {
         if (null === $uri)
         {
@@ -388,8 +424,40 @@ class Curl implements IHandler
         {
             $requestOptions[\CURLOPT_NOBODY] = true;
         }
-        $this->parseCookies($request, $requestOptions);
+        // headers
+        $headers = $this->parseHeadersFormat($request);
+        if ($stripSensitiveHeaders)
+        {
+            $headers = $this->removeSensitiveHeaders($headers);
+        }
+        // cookie（必须按当前请求的 URI 计算，重定向后不能复用上一次的 Cookie）
+        if (!$stripSensitiveHeaders && '' !== ($cookie = $this->parseCookies($request, $uri)))
+        {
+            $headers[] = 'Cookie: ' . $cookie;
+        }
+        $requestOptions[\CURLOPT_HTTPHEADER] = $headers;
         curl_setopt_array($handler, $requestOptions);
+    }
+
+    /**
+     * 移除携带凭据的请求头.
+     *
+     * @param string[] $headers
+     *
+     * @return string[]
+     */
+    private function removeSensitiveHeaders(array $headers)
+    {
+        $result = [];
+        foreach ($headers as $header)
+        {
+            if (!preg_match('/^\s*(authorization|cookie|proxy-authorization)\s*:/i', $header))
+            {
+                $result[] = $header;
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -409,15 +477,20 @@ class Curl implements IHandler
      * @param resource|\CurlHandle               $handler
      * @param string|bool                        $body
      * @param array                              $receiveHeaders
+     * @param UriInterface|null                  $uri            当前请求的地址（重定向时与 $request 中的地址可能不同）
      *
      * @return \Yurun\Util\YurunHttp\Http\Response
      */
-    private function getResponse($request, $handler, $body, $receiveHeaders)
+    private function getResponse($request, $handler, $body, $receiveHeaders, $uri = null)
     {
         // PHP 7.0.0开始substr()的 string 字符串长度与 start 相同时将返回一个空字符串。在之前的版本中，这种情况将返回 FALSE 。
         if (false === $body)
         {
             $body = '';
+        }
+        if (null === $uri)
+        {
+            $uri = $request->getUri();
         }
 
         // body
@@ -439,8 +512,11 @@ class Curl implements IHandler
         $cookieManager = $this->cookieManager;
         foreach ($result->getHeader('set-cookie') as $content)
         {
-            $cookieItem = $cookieManager->addSetCookie($content);
-            $cookies[$cookieItem->name] = (array) $cookieItem;
+            $cookieItem = $cookieManager->addSetCookie($content, $uri);
+            if (null !== $cookieItem)
+            {
+                $cookies[$cookieItem->name] = (array) $cookieItem;
+            }
         }
 
         // 下载文件名
@@ -539,8 +615,12 @@ class Curl implements IHandler
         if ($request->getAttribute(Attributes::IS_VERIFY_CA, false))
         {
             $options[\CURLOPT_SSL_VERIFYPEER] = true;
-            $options[\CURLOPT_CAINFO] = $request->getAttribute(Attributes::CA_CERT);
             $options[\CURLOPT_SSL_VERIFYHOST] = 2;
+            $caCert = $request->getAttribute(Attributes::CA_CERT);
+            if (null !== $caCert && '' !== $caCert)
+            {
+                $options[\CURLOPT_CAINFO] = $caCert;
+            }
         }
         else
         {
@@ -677,22 +757,14 @@ class Curl implements IHandler
      * 处理cookie.
      *
      * @param \Yurun\Util\YurunHttp\Http\Request $request
-     * @param array                              $options
+     * @param \Psr\Http\Message\UriInterface     $uri
      *
-     * @return void
+     * @return string
      */
-    private function parseCookies(&$request, &$options)
+    private function parseCookies(&$request, $uri)
     {
-        $cookieManager = $this->cookieManager;
-        foreach ($request->getCookieParams() as $name => $value)
-        {
-            $cookieManager->setCookie($name, $value);
-        }
-        $cookie = $cookieManager->getRequestCookieString($request->getUri());
-        if ('' !== $cookie)
-        {
-            $options[\CURLOPT_COOKIE] = $cookie;
-        }
+        // 请求级 Cookie 仅在本次请求中生效，不写入 Cookie 管理器，避免跨源重定向或其它主机请求携带
+        return $this->cookieManager->getRequestCookieString($uri, $request->getCookieParams());
     }
 
     /**
@@ -825,14 +897,34 @@ class Curl implements IHandler
                     $maxRedirects = $request->getAttribute(Attributes::MAX_REDIRECTS, 10);
                     if (++$redirectCount <= $maxRedirects)
                     {
-                        $request = $request->withAttribute(Attributes::PRIVATE_REDIRECT_COUNT, $redirectCount);
-                        if (\in_array($statusCode, [301, 302, 303]))
+                        $oldUri = $request->getUri();
+                        $newUri = $this->parseRedirectLocation($location, $oldUri);
+                        if (null === $newUri)
                         {
-                            $request = $request->withMethod('GET')->withBody(new MemoryStream());
+                            $response = $response->withErrno(-1)
+                                                        ->withError(sprintf('Redirect to unsupported protocol: %s', $location));
                         }
-                        $request = $request->withUri($this->parseRedirectLocation($location, $request->getUri()));
-                        $needRedirectRequests[$k] = $request;
-                        continue;
+                        else
+                        {
+                            $request = $request->withAttribute(Attributes::PRIVATE_REDIRECT_COUNT, $redirectCount);
+                            if (\in_array($statusCode, [301, 302, 303]))
+                            {
+                                $request = $request->withMethod('GET')->withBody(new MemoryStream());
+                            }
+                            if ($this->getUriOrigin($newUri) !== $this->getUriOrigin($oldUri))
+                            {
+                                // 跨源（含 https 降级为 http）重定向时，不再携带凭据
+                                $request = $request->withoutHeader('Authorization')
+                                                   ->withoutHeader('Cookie')
+                                                   ->withoutHeader('Proxy-Authorization')
+                                                   ->withCookieParams([])
+                                                   ->withAttribute(Attributes::USERNAME, null)
+                                                   ->withAttribute(Attributes::PASSWORD, null);
+                            }
+                            $request = $request->withUri($newUri);
+                            $needRedirectRequests[$k] = $request;
+                            continue;
+                        }
                     }
                     else
                     {

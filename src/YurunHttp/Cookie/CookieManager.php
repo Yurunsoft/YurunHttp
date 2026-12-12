@@ -2,8 +2,6 @@
 
 namespace Yurun\Util\YurunHttp\Cookie;
 
-use Yurun\Util\YurunHttp\Http\Psr7\Uri;
-
 class CookieManager
 {
     /**
@@ -70,13 +68,37 @@ class CookieManager
     /**
      * 添加 Set-Cookie.
      *
-     * @param string $setCookie
+     * @param string                              $setCookie
+     * @param \Psr\Http\Message\UriInterface|null $uri       发送响应的地址，用于绑定 Cookie 来源主机
      *
-     * @return \Yurun\Util\YurunHttp\Cookie\CookieItem
+     * @return \Yurun\Util\YurunHttp\Cookie\CookieItem|null
      */
-    public function addSetCookie($setCookie)
+    public function addSetCookie($setCookie, $uri = null)
     {
         $item = CookieItem::fromSetCookie($setCookie);
+        if (null === $item)
+        {
+            return null;
+        }
+        if (null !== $uri)
+        {
+            $host = strtolower($uri->getHost());
+            if ($item->hostOnly)
+            {
+                // 没有 Domain 属性时，Cookie 仅属于响应主机
+                $item->domain = $host;
+            }
+            else
+            {
+                $domain = strtolower(ltrim($item->domain, '.'));
+                // Domain 必须与响应主机匹配，否则拒绝该 Cookie
+                if (!$this->checkDomain($host, $domain))
+                {
+                    return null;
+                }
+                $item->domain = $domain;
+            }
+        }
         if (($id = $this->findCookie($item)) > 0)
         {
             $this->updateCookie($id, $item);
@@ -146,25 +168,32 @@ class CookieManager
         {
             $result = [];
         }
-        $uriDomain = Uri::getDomain($uri);
+        $uriHost = strtolower($uri->getHost());
         $uriPath = $uri->getPath();
         $cookieList = &$this->cookieList;
         $time = time();
         foreach ($this->relationMap as $relationDomain => $list1)
         {
-            if ('' === $relationDomain || $this->checkDomain($uriDomain, $relationDomain))
+            // 空域名是用户手动设置的全局 Cookie；其它 Cookie 必须与请求主机匹配
+            if ('' !== $relationDomain && !$this->checkDomain($uriHost, $relationDomain))
             {
-                foreach ($list1 as $path => $idList)
+                continue;
+            }
+            foreach ($list1 as $path => $idList)
+            {
+                if ($this->checkPath($uriPath, $path))
                 {
-                    if ($this->checkPath($uriPath, $path))
+                    foreach ($idList as $id)
                     {
-                        foreach ($idList as $id)
+                        $cookieItem = $cookieList[$id];
+                        // host-only Cookie 只发送给来源主机
+                        if ($cookieItem->hostOnly && $uriHost !== strtolower($relationDomain))
                         {
-                            $cookieItem = $cookieList[$id];
-                            if ((0 === $cookieItem->expires || $cookieItem->expires > $time) && (!$cookieItem->secure || 'https' === $uri->getScheme() || 'wss' === $uri->getScheme()))
-                            {
-                                $result[$cookieItem->name] = $cookieItem->value;
-                            }
+                            continue;
+                        }
+                        if ((0 === $cookieItem->expires || $cookieItem->expires > $time) && (!$cookieItem->secure || 'https' === $uri->getScheme() || 'wss' === $uri->getScheme()))
+                        {
+                            $result[$cookieItem->name] = $cookieItem->value;
                         }
                     }
                 }
@@ -175,16 +204,22 @@ class CookieManager
     }
 
     /**
-     * 获取请求所需 Cookie 关联数组.
+     * 获取请求所需 Cookie 字符串.
      *
      * @param \Psr\Http\Message\UriInterface $uri
+     * @param array                          $extraCookies 请求级 Cookie，仅在本次请求中生效
      *
      * @return string
      */
-    public function getRequestCookieString($uri)
+    public function getRequestCookieString($uri, array $extraCookies = [])
     {
+        $cookies = $this->getRequestCookies($uri);
+        foreach ($extraCookies as $name => $value)
+        {
+            $cookies[$name] = $value;
+        }
         $content = '';
-        foreach ($this->getRequestCookies($uri) as $name => $value)
+        foreach ($cookies as $name => $value)
         {
             $content .= "{$name}={$value}; ";
         }
@@ -195,6 +230,8 @@ class CookieManager
     /**
      * 获取 CookieItem.
      *
+     * 未指定 $domain 时，优先返回全局 Cookie，其次按插入顺序返回其它域名中的同名 Cookie.
+     *
      * @param string $name
      * @param string $domain
      * @param string $path
@@ -203,6 +240,27 @@ class CookieManager
      */
     public function getCookieItem($name, $domain = '', $path = '/')
     {
+        if ('' === $domain)
+        {
+            // 未指定域名时，优先取全局 Cookie，再按插入顺序查找其它域名
+            if (isset($this->relationMap[''][$path][$name]))
+            {
+                return $this->cookieList[$this->relationMap[''][$path][$name]];
+            }
+            foreach ($this->relationMap as $relationDomain => $list1)
+            {
+                if ('' === (string) $relationDomain)
+                {
+                    continue;
+                }
+                if (isset($list1[$path][$name]))
+                {
+                    return $this->cookieList[$list1[$path][$name]];
+                }
+            }
+
+            return null;
+        }
         if (isset($this->relationMap[$domain][$path][$name]))
         {
             $id = $this->relationMap[$domain][$path][$name];
@@ -238,18 +296,31 @@ class CookieManager
     }
 
     /**
-     * 检查 uri 域名和 cookie 域名.
+     * 检查 uri 主机和 cookie 域名是否匹配（RFC 6265 domain-match）.
      *
-     * @param string $uriDomain
+     * @param string $uriHost
      * @param string $cookieDomain
      *
      * @return bool
      */
-    private function checkDomain($uriDomain, $cookieDomain)
+    private function checkDomain($uriHost, $cookieDomain)
     {
-        return ($uriDomain === $cookieDomain)
-                || (isset($cookieDomain[0]) && '.' === $cookieDomain[0] && substr($uriDomain, -\strlen($cookieDomain) - 1) === '.' . $cookieDomain)
-        ;
+        $cookieDomain = ltrim(strtolower($cookieDomain), '.');
+        if ('' === $uriHost || '' === $cookieDomain)
+        {
+            return false;
+        }
+        if ($uriHost === $cookieDomain)
+        {
+            return true;
+        }
+        // IP 地址必须完全匹配
+        if (filter_var($uriHost, \FILTER_VALIDATE_IP))
+        {
+            return false;
+        }
+
+        return \strlen($uriHost) > \strlen($cookieDomain) && '.' . $cookieDomain === substr($uriHost, -\strlen($cookieDomain) - 1);
     }
 
     /**
