@@ -763,13 +763,8 @@ class Curl implements IHandler
      */
     private function parseCookies(&$request, $uri)
     {
-        $cookieManager = $this->cookieManager;
-        foreach ($request->getCookieParams() as $name => $value)
-        {
-            $cookieManager->setCookie($name, $value);
-        }
-
-        return $cookieManager->getRequestCookieString($uri);
+        // 请求级 Cookie 仅在本次请求中生效，不写入 Cookie 管理器，避免跨源重定向或其它主机请求携带
+        return $this->cookieManager->getRequestCookieString($uri, $request->getCookieParams());
     }
 
     /**

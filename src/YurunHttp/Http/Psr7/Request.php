@@ -192,14 +192,15 @@ class Request extends AbstractMessage implements RequestInterface
         {
             return $self;
         }
-        if ('' !== ($host = $uri->getHost()))
+        if ('' === ($host = $uri->getHost()))
         {
-            if (null !== ($port = $uri->getPort()))
-            {
-                $host .= ':' . $port;
-            }
-            $self->setHeader($self, 'Host', $host);
+            return $self->withoutHeader('Host');
         }
+        if (null !== ($port = $uri->getPort()))
+        {
+            $host .= ':' . $port;
+        }
+        $self->setHeader($self, 'Host', $host);
 
         return $self;
     }

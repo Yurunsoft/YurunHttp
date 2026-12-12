@@ -204,16 +204,22 @@ class CookieManager
     }
 
     /**
-     * 获取请求所需 Cookie 关联数组.
+     * 获取请求所需 Cookie 字符串.
      *
      * @param \Psr\Http\Message\UriInterface $uri
+     * @param array                          $extraCookies 请求级 Cookie，仅在本次请求中生效
      *
      * @return string
      */
-    public function getRequestCookieString($uri)
+    public function getRequestCookieString($uri, array $extraCookies = [])
     {
+        $cookies = $this->getRequestCookies($uri);
+        foreach ($extraCookies as $name => $value)
+        {
+            $cookies[$name] = $value;
+        }
         $content = '';
-        foreach ($this->getRequestCookies($uri) as $name => $value)
+        foreach ($cookies as $name => $value)
         {
             $content .= "{$name}={$value}; ";
         }
