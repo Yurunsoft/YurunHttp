@@ -47,6 +47,8 @@ API 文档：[https://apidoc.gitee.com/yurunsoft/YurunHttp](https://apidoc.gitee
 
 > 每个小版本的更新日志请移步到 Release 查看
 
+v5.2.0 默认开启 TLS 证书校验（`isVerifyCA` 默认值改为 `true`，自签名证书可通过 `caCert` 指定或显式关闭校验）
+
 v5.1.0 支持 HTTP/3（基于 QUIC，Curl Handler，需 libcurl >= 7.66 且编译 QUIC 支持；Swoole Handler 不支持）
 
 v5.0.1 支持 WebSocket 压缩及指定 Opcode
