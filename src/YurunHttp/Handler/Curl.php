@@ -612,7 +612,7 @@ class Curl implements IHandler
      */
     private function parseSSL(&$request, &$options)
     {
-        if ($request->getAttribute(Attributes::IS_VERIFY_CA, false))
+        if ($request->getAttribute(Attributes::IS_VERIFY_CA, true))
         {
             $options[\CURLOPT_SSL_VERIFYPEER] = true;
             $options[\CURLOPT_SSL_VERIFYHOST] = 2;
