@@ -458,6 +458,9 @@ class Swoole implements IHandler
                 {
                     // 跨源（含 https 降级为 http）重定向时，不再携带凭据
                     $request = $request->withCookieParams([])
+                                       ->withoutHeader('Authorization')
+                                       ->withoutHeader('Cookie')
+                                       ->withoutHeader('Proxy-Authorization')
                                        ->withAttribute(Attributes::USERNAME, null)
                                        ->withAttribute(Attributes::PASSWORD, null);
                 }

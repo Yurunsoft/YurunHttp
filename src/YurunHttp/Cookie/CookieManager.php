@@ -224,6 +224,8 @@ class CookieManager
     /**
      * 获取 CookieItem.
      *
+     * 未指定 $domain 时，优先返回全局 Cookie，其次按插入顺序返回其它域名中的同名 Cookie.
+     *
      * @param string $name
      * @param string $domain
      * @param string $path
@@ -234,9 +236,17 @@ class CookieManager
     {
         if ('' === $domain)
         {
-            // 未指定域名时，在所有域名中查找
-            foreach ($this->relationMap as $list1)
+            // 未指定域名时，优先取全局 Cookie，再按插入顺序查找其它域名
+            if (isset($this->relationMap[''][$path][$name]))
             {
+                return $this->cookieList[$this->relationMap[''][$path][$name]];
+            }
+            foreach ($this->relationMap as $relationDomain => $list1)
+            {
+                if ('' === (string) $relationDomain)
+                {
+                    continue;
+                }
                 if (isset($list1[$path][$name]))
                 {
                     return $this->cookieList[$list1[$path][$name]];

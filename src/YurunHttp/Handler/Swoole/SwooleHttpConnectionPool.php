@@ -92,6 +92,11 @@ class SwooleHttpConnectionPool extends BaseConnectionPool
      */
     public function getConnection($options = [], $settingsKey = null)
     {
+        if (null === $settingsKey)
+        {
+            // 外部直接调用时，按传入的连接设置生成标识，避免复用设置不一致的连接
+            $settingsKey = md5(serialize($options));
+        }
         $config = $this->getConfig();
         $maxConnections = $config->getMaxConnections();
         $timeout = $config->getWaitTimeout();
@@ -105,7 +110,7 @@ class SwooleHttpConnectionPool extends BaseConnectionPool
                 {
                     return null;
                 }
-                if (null === $settingsKey || $this->getConnectionSettingsKey($connection) === $settingsKey)
+                if ($this->getConnectionSettingsKey($connection) === $settingsKey)
                 {
                     return $connection;
                 }
