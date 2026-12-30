@@ -345,6 +345,20 @@ var_dump($response);
 
 更多用法详见文档：<https://doc.yurunsoft.com/YurunHttp>
 
+## 致谢
+
+感谢以下安全研究人员对 YurunHttp 安全问题的反馈与贡献：
+
+* Zachariah Mithani（AploSec）：反馈了以下安全问题：
+  * multipart 表单部件头部注入（`UploadedFile` 文件名与媒体类型）
+  * PSR-7 请求头值允许 CRLF 并发送到请求报文
+  * Swoole HTTP/2 请求在开启 `isVerifyCA` 时跳过 TLS 证书校验
+  * Cookie 未按主机绑定，host-only Cookie 会发送到其他主机，且未校验 Domain
+  * Curl 跨主机重定向时转发 Authorization 等凭据
+  * 重定向处理接受 `file://` 等非 HTTP 协议
+  * Curl Handler 默认关闭 TLS 证书校验
+* Matheus Theodoro、Pasha Kravtsov（Thoughtfullab）：反馈 Swoole Handler TLS 主机名校验绕过问题，并提供了修复补丁。
+
 ## 商业合作
 
 现在使用 Swoole 的项目越来越多，使用 YurunHttp 开发的代码，可以原生兼容 php-fpm 和 Swoole 两种环境。
