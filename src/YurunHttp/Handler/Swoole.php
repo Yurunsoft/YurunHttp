@@ -668,6 +668,17 @@ class Swoole implements IHandler
         if ($request->getAttribute(Attributes::IS_VERIFY_CA, true))
         {
             $settings['ssl_verify_peer'] = true;
+            $host = $request->getUri()->getHost();
+            if ('' !== $host)
+            {
+                if ('[' === $host[0] && ']' === substr($host, -1))
+                {
+                    // IPv6 字面量形如 [::1]，Swoole/OpenSSL 主机名校验与 SNI 需要不带方括号的地址
+                    $host = substr($host, 1, -1);
+                }
+                $settings['ssl_host_name'] = $host;
+                $settings['ssl_verify_host'] = true;
+            }
             $caCert = $request->getAttribute(Attributes::CA_CERT);
             if (null !== $caCert && '' !== $caCert)
             {
