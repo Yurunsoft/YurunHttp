@@ -5,7 +5,12 @@ namespace Yurun\Util\YurunHttp\Test\Http2;
 use Swoole\Coroutine;
 use Swoole\Coroutine\Channel;
 use Yurun\Util\HttpRequest;
+use Yurun\Util\YurunHttp\Attributes;
+use Yurun\Util\YurunHttp\ConnectionPool;
+use Yurun\Util\YurunHttp\Handler\Swoole as SwooleHandler;
+use Yurun\Util\YurunHttp\Handler\Swoole\SwooleHttp2ConnectionManager;
 use Yurun\Util\YurunHttp\Http\Psr7\Uri;
+use Yurun\Util\YurunHttp\Http\Request;
 use Yurun\Util\YurunHttp\Http2\SwooleClient;
 use Yurun\Util\YurunHttp\Test\BaseTest;
 use Yurun\Util\YurunHttp\Test\Traits\TSwooleHandlerTest;
@@ -274,5 +279,92 @@ class SwooleHttp2Test extends BaseTest
             $this->assertEquals($this->http2Host, $response->getRequest()->getUri());
             $client->close();
         });
+    }
+
+    /**
+     * 请求超时后不应把带有未完成 stream 的 HTTP/2 连接放回连接池.
+     */
+    public function testTimeoutConnectionIsNotReused(): void
+    {
+        $this->call(function () {
+            $baseUrl = rtrim($this->http2Host, '/');
+            ConnectionPool::enable();
+            ConnectionPool::setConfig($baseUrl, 1);
+            try
+            {
+                $firstDate = strtotime('2017-03-24 17:12:14');
+                $http = new HttpRequest();
+                $http->protocolVersion = '2.0';
+                $http->timeout = 200;
+                $firstResponse = $http->post($baseUrl . '/sleep', [
+                    'date' => $firstDate,
+                ], 'json');
+                $this->assertEquals(0, $firstResponse->getStatusCode());
+                $this->assertNotEquals(0, $firstResponse->errno());
+
+                // 等待首个请求的迟到响应到达，旧实现在此时会把它留给下一个请求
+                Coroutine::sleep(1.2);
+
+                $secondDate = strtotime('2017-03-29 10:50:51');
+                $http2 = new HttpRequest();
+                $http2->protocolVersion = '2.0';
+                $http2->timeout = 3000;
+                $secondResponse = $http2->post($baseUrl . '/', [
+                    'date' => $secondDate,
+                ], 'json');
+                $data = $secondResponse->json(true);
+                $this->assertEquals($secondDate, isset($data['date']) ? $data['date'] : null);
+                $this->assertNotEquals($firstDate, isset($data['date']) ? $data['date'] : null);
+            }
+            finally
+            {
+                ConnectionPool::disable();
+                SwooleHttp2ConnectionManager::getInstance()->close();
+            }
+        });
+    }
+
+    /**
+     * streamId 与当前请求不一致的响应应被丢弃.
+     */
+    public function testMismatchedStreamIdResponseIsDiscarded(): void
+    {
+        if (!\extension_loaded('swoole'))
+        {
+            $this->markTestSkipped('Does not installed ext/swoole');
+        }
+        $request = new Request('http://127.0.0.1/');
+        $request = $request->withAttribute(Attributes::PRIVATE_HTTP2_STREAM_ID, 3);
+        $connection = new class() {
+            /**
+             * @var \stdClass[]
+             */
+            public $responses = [];
+
+            /**
+             * @param float $timeout
+             *
+             * @return \stdClass|null
+             */
+            public function recv($timeout)
+            {
+                return array_shift($this->responses);
+            }
+        };
+        $stale = new \stdClass();
+        $stale->streamId = 1;
+        $expected = new \stdClass();
+        $expected->streamId = 3;
+        $connection->responses = [$stale, $expected];
+
+        $handler = new SwooleHandler();
+        $method = new \ReflectionMethod(SwooleHandler::class, 'recvHttp2Response');
+        $method->setAccessible(true);
+        $shouldCloseConnection = false;
+        $args = [$request, $connection, 1, &$shouldCloseConnection];
+        $response = $method->invokeArgs($handler, $args);
+        $this->assertSame($expected, $response);
+        $this->assertTrue($shouldCloseConnection);
+        $this->assertCount(0, $connection->responses);
     }
 }

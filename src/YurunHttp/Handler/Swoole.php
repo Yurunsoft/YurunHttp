@@ -374,9 +374,18 @@ class Swoole implements IHandler
         $redirectCount = $request->getAttribute(Attributes::PRIVATE_REDIRECT_COUNT, 0);
         $isHttp2 = '2.0' === $request->getProtocolVersion();
         $isWebSocket = $request->getAttribute(Attributes::PRIVATE_WEBSOCKET, false);
+        $shouldCloseConnection = false;
         try
         {
-            $this->getResponse($request, $connection, $isWebSocket, $isHttp2, $timeout);
+            $this->getResponse($request, $connection, $isWebSocket, $isHttp2, $timeout, $shouldCloseConnection);
+        }
+        catch (\Throwable $th)
+        {
+            if ($isHttp2)
+            {
+                $shouldCloseConnection = true;
+            }
+            throw $th;
         }
         finally
         {
@@ -384,6 +393,10 @@ class Swoole implements IHandler
             {
                 if ($isHttp2)
                 {
+                    if ($shouldCloseConnection)
+                    {
+                        $connection->close();
+                    }
                     if ($this->poolIsEnabled)
                     {
                         $http2ConnectionManager = SwooleHttp2ConnectionManager::getInstance();
@@ -606,15 +619,16 @@ class Swoole implements IHandler
      * @param bool                                                         $isWebSocket
      * @param bool                                                         $isHttp2
      * @param float|null                                                   $timeout
+     * @param bool                                                         $shouldCloseConnection
      *
      * @return \Yurun\Util\YurunHttp\Http\Response
      */
-    private function getResponse($request, $connection, $isWebSocket, $isHttp2, $timeout = null)
+    private function getResponse($request, $connection, $isWebSocket, $isHttp2, $timeout = null, &$shouldCloseConnection = false)
     {
         $result = &$this->result;
         if ($isHttp2)
         {
-            $response = $connection->recv((float) $timeout);
+            $response = $this->recvHttp2Response($request, $connection, $timeout, $shouldCloseConnection);
             $result = $this->buildHttp2Response($request, $connection, $response);
         }
         else
@@ -653,6 +667,58 @@ class Swoole implements IHandler
         }
 
         return $result;
+    }
+
+    /**
+     * 接收 Http2 响应.
+     *
+     * 超时或失败时标记关闭连接，避免带着未完成的 stream 回到连接池；
+     * 丢弃 streamId 与当前请求不一致的残留响应。
+     *
+     * @param \Yurun\Util\YurunHttp\Http\Request $request
+     * @param \Swoole\Coroutine\Http2\Client     $connection
+     * @param float|null                         $timeout
+     * @param bool                               $shouldCloseConnection
+     *
+     * @return \Swoole\Http2\Response|bool
+     */
+    private function recvHttp2Response($request, $connection, $timeout, &$shouldCloseConnection)
+    {
+        $streamId = $request->getAttribute(Attributes::PRIVATE_HTTP2_STREAM_ID);
+        if (!\is_int($streamId) || $streamId <= 0)
+        {
+            $shouldCloseConnection = true;
+
+            return false;
+        }
+        $deadline = null === $timeout ? null : microtime(true) + $timeout;
+        while (true)
+        {
+            $recvTimeout = $timeout;
+            if (null !== $deadline)
+            {
+                $recvTimeout = $deadline - microtime(true);
+                if ($recvTimeout <= 0)
+                {
+                    $shouldCloseConnection = true;
+
+                    return false;
+                }
+            }
+            $response = $connection->recv((float) $recvTimeout);
+            if (false === $response)
+            {
+                $shouldCloseConnection = true;
+
+                return false;
+            }
+            if ((int) $response->streamId === $streamId)
+            {
+                return $response;
+            }
+            // streamId 不匹配，丢弃残留响应后继续等待当前请求的响应
+            $shouldCloseConnection = true;
+        }
     }
 
     /**
