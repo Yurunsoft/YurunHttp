@@ -122,10 +122,12 @@ class CurlCookieTest extends BaseTest
         }
         $port = (int) substr($name, strrpos($name, ':') + 1);
 
-        $command = escapeshellarg(\PHP_BINARY)
-            . ' ' . escapeshellarg(__DIR__ . '/../../server/Http/echo-server.php')
-            . ' ' . $port
-            . ' 30';
+        $serverFile = realpath(__DIR__ . '/../../server/Http/echo-server.php');
+        if (false === $serverFile)
+        {
+            throw new \RuntimeException('Local echo server script not found');
+        }
+        $command = 'php "' . $serverFile . '" ' . $port . ' 30';
         if (!(\defined('IS_WIN') && IS_WIN))
         {
             $command = 'exec ' . $command;
