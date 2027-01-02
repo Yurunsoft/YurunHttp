@@ -531,11 +531,7 @@ class Swoole implements IHandler
     private function parseCookies(&$request, $connection, $http2Request)
     {
         // 请求级 Cookie 仅在本次请求中生效，不写入 Cookie 管理器，避免跨源重定向或其它主机请求携带
-        $cookies = $this->cookieManager->getRequestCookies($request->getUri());
-        foreach ($request->getCookieParams() as $name => $value)
-        {
-            $cookies[$name] = $value;
-        }
+        $cookies = $this->cookieManager->getRequestCookies($request->getUri(), $request->getCookieParams());
         if ($http2Request)
         {
             $http2Request->cookies = $cookies;

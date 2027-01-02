@@ -358,6 +358,7 @@ var_dump($response);
   * 重定向处理接受 `file://` 等非 HTTP 协议
   * Curl Handler 默认关闭 TLS 证书校验
 * Matheus Theodoro、Pasha Kravtsov（Thoughtfullab）：反馈 Swoole Handler TLS 主机名校验绕过问题，并提供了修复补丁。
+* carfeii：反馈 Curl Handler Cookie 名称与值中的换行符可注入额外请求头的问题。
 
 ## 商业合作
 

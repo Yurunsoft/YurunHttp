@@ -435,8 +435,29 @@ class Curl implements IHandler
         {
             $headers[] = 'Cookie: ' . $cookie;
         }
+        $this->assertHeaders($headers);
         $requestOptions[\CURLOPT_HTTPHEADER] = $headers;
         curl_setopt_array($handler, $requestOptions);
+    }
+
+    /**
+     * 校验最终请求头，禁止 CR、LF、NUL，防止请求头注入.
+     *
+     * @param string[] $headers
+     *
+     * @return void
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertHeaders(array $headers)
+    {
+        foreach ($headers as $header)
+        {
+            if (preg_match('/[\r\n\0]/', $header))
+            {
+                throw new \InvalidArgumentException('header values must not contain CR, LF or NUL characters');
+            }
+        }
     }
 
     /**

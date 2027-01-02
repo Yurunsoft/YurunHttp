@@ -152,11 +152,14 @@ class CookieManager
     /**
      * 获取请求所需 Cookie 关联数组.
      *
+     * Cookie 名称和值中的 CR、LF、NUL 会被百分号编码，防止注入额外请求头.
+     *
      * @param \Psr\Http\Message\UriInterface $uri
+     * @param array                          $extraCookies 请求级 Cookie，仅在本次请求中生效
      *
      * @return array
      */
-    public function getRequestCookies($uri)
+    public function getRequestCookies($uri, array $extraCookies = [])
     {
         // @phpstan-ignore-next-line
         if (\defined('SWOOLE_VERSION') && \SWOOLE_VERSION < 4.4)
@@ -200,7 +203,17 @@ class CookieManager
             }
         }
 
-        return $result;
+        foreach ($extraCookies as $name => $value)
+        {
+            $result[$name] = $value;
+        }
+        $cookies = [];
+        foreach ($result as $name => $value)
+        {
+            $cookies[self::encodeCookiePart($name)] = self::encodeCookiePart($value);
+        }
+
+        return $cookies;
     }
 
     /**
@@ -213,11 +226,7 @@ class CookieManager
      */
     public function getRequestCookieString($uri, array $extraCookies = [])
     {
-        $cookies = $this->getRequestCookies($uri);
-        foreach ($extraCookies as $name => $value)
-        {
-            $cookies[$name] = $value;
-        }
+        $cookies = $this->getRequestCookies($uri, $extraCookies);
         $content = '';
         foreach ($cookies as $name => $value)
         {
@@ -412,6 +421,18 @@ class CookieManager
         $this->relationMap[$item->domain][$item->path][$item->name] = $id;
 
         return $id;
+    }
+
+    /**
+     * 编码 Cookie 名称或值中的 CR、LF、NUL.
+     *
+     * @param string|int $value
+     *
+     * @return string
+     */
+    private static function encodeCookiePart($value)
+    {
+        return str_replace(["\r", "\n", "\0"], ['%0D', '%0A', '%00'], (string) $value);
     }
 
     /**
